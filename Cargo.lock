@@ -1504,6 +1504,7 @@ version = "0.0.7"
 dependencies = [
  "anyhow",
  "brotli",
+ "bytes",
  "csv",
  "ijson",
  "lazy_static",
