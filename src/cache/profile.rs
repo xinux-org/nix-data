@@ -1,5 +1,6 @@
-use crate::CACHEDIR;
+use crate::cache::{decompress, download_bytes, save_to_file};
 use crate::utils::get_full_ver;
+use crate::{CACHEDIR, cache::build_client};
 use anyhow::{Context, Result};
 use log::debug;
 use serde::Deserialize;
@@ -7,7 +8,7 @@ use sqlx::SqlitePool;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{Read, Write},
+    io::Write,
     path::Path,
     process::Command,
 };
@@ -131,6 +132,9 @@ pub async fn nixpkgslatest() -> Result<String> {
         std::fs::create_dir_all(&*CACHEDIR)?;
     }
 
+    let path_db = format!("{}/nixpkgs.db", &*CACHEDIR);
+    let path_ver = format!("{}/nixpkgs.ver", &*CACHEDIR);
+
     // we will have internet before install something
     // returns 2x.xx
     let ver = std::process::Command::new("sh")
@@ -143,61 +147,38 @@ pub async fn nixpkgslatest() -> Result<String> {
     // hash of commit like: 25.11.asdasd.asd
     let latestnixpkgsver = get_full_ver().await?;
 
-    if let Ok(prevver) = fs::read_to_string(format!("{}/nixpkgs.ver", &*CACHEDIR))
+    if let Ok(prevver) = fs::read_to_string(&path_ver)
         && prevver == latestnixpkgsver.clone()
-        && Path::new(&format!("{}/nixpkgs.db", &*CACHEDIR)).exists()
+        && Path::new(&path_db).exists()
     {
         debug!("No new version of nixpkgs.db found");
-        return Ok(format!("{}/nixpkgs.db", &*CACHEDIR));
+        return Ok(path_db);
     }
 
-    let mut url = format!(
+    let url = format!(
         "https://git.oss.uzinfocom.uz/xinux/database/raw/branch/main/nixos-{}/nixpkgs.db.br",
         ver_string.trim(),
     );
-    // println!("{}", url);
-    let mut resp = reqwest::get(&url).await?;
-    let mut pkgsout: Vec<u8> = Vec::new();
 
-    if resp.status().is_success() {
-        debug!(
-            "response getting {:?} pkgs: {:?}",
-            ver_string.trim(),
-            resp.status()
-        );
-        let r = resp.bytes().await?;
-        // println!("Downloaded");
-        let mut br = brotli::Decompressor::new(r.as_ref(), 4096);
+    let client = build_client();
 
-        br.read_to_end(&mut pkgsout)
-            .context("Failed to decompress brotli data")?;
-        debug!("Decompressed");
+    let response = download_bytes(&client, &url).await;
+
+    let bytes = if let Ok(bytes) = response {
+        bytes
     } else {
-        url = "https://git.oss.uzinfocom.uz/xinux/database/raw/branch/main/nixos-unstable/nixpkgs.db.br".to_string();
-        debug!("{}", url);
-        resp = reqwest::get(url).await?;
-        debug!(
-            "response getting latest nixpkgs-unstable pkgs: {:?}",
-            resp.status()
-        );
-        if resp.status().is_success() {
-            let r = resp.bytes().await?;
-            debug!("Downloaded");
-            let mut br = brotli::Decompressor::new(r.as_ref(), 4096);
-            br.read_to_end(&mut pkgsout)?;
-            debug!("Decompressed");
-        }
-    }
+        let url = "";
+        download_bytes(&client, url).await?
+    };
 
-    let dbfile = format!("{}/nixpkgs.db", &*CACHEDIR);
-    let mut out = File::create(&dbfile).context("Failed to create database file")?;
-    out.write_all(&pkgsout)
-        .context("Failed to write decompressed nixpkgs.db to file")?;
+    let buf = decompress(bytes).await?;
+
+    save_to_file(&buf, &path_db).await?;
 
     debug!("Writing nixpkgs.db latest version");
-    File::create(format!("{}/nixpkgs.ver", &*CACHEDIR))?.write_all(latestnixpkgsver.as_bytes())?;
+    File::create(&path_ver)?.write_all(latestnixpkgsver.as_bytes())?;
 
-    Ok(format!("{}/nixpkgs.db", &*CACHEDIR))
+    Ok(path_db)
 }
 
 pub async fn unavailablepkgs() -> Result<HashMap<String, String>> {

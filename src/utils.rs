@@ -1,6 +1,5 @@
-use crate::HOME;
-use anyhow::{anyhow, Context, Result};
-use reqwest::Client;
+use crate::{HOME, cache::build_client};
+use anyhow::{Context, Result, anyhow};
 use std::{
     fs::{self, File},
     io::{Read, Write},
@@ -73,15 +72,12 @@ pub async fn get_full_ver() -> Result<String> {
     );
 
     // Fallback url
-    let url_unstable = "https://git.oss.uzinfocom.uz/xinux/database/raw/branch/main/nixos-unstable/nixpkgs.ver";
+    let url_unstable =
+        "https://git.oss.uzinfocom.uz/xinux/database/raw/branch/main/nixos-unstable/nixpkgs.ver";
 
-    let client = Client::new();
+    let client = build_client();
 
-    let primary = client
-        .get(url)
-        .header("User-Agent", "rust-reqwest")
-        .send()
-        .await;
+    let primary = client.get(url).send().await;
 
     match primary {
         Ok(resp) if resp.status().is_success() => {
@@ -93,11 +89,7 @@ pub async fn get_full_ver() -> Result<String> {
     }
 
     // Fallback: nixos-unstable
-    let fallback = client
-        .get(url_unstable)
-        .header("User-Agent", "rust-reqwest")
-        .send()
-        .await?;
+    let fallback = client.get(url_unstable).send().await?;
 
     if !fallback.status().is_success() {
         return Err(anyhow!(

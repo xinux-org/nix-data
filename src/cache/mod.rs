@@ -32,7 +32,7 @@ struct NixPkg {
     version: IString,
 }
 
-fn build_client() -> Client {
+pub(crate) fn build_client() -> Client {
     let mut headers = HeaderMap::new();
     headers.append(
         header::USER_AGENT,

@@ -1,4 +1,4 @@
-use crate::CACHEDIR;
+use crate::{CACHEDIR, cache::build_client};
 use anyhow::{Context, Result, anyhow};
 use log::info;
 use serde::Deserialize;
@@ -52,7 +52,7 @@ pub async fn legacypkgs() -> Result<String> {
             relver, nixosversion
         );
         // Download file with reqwest
-        let client = reqwest::Client::builder().brotli(true).build()?;
+        let client = build_client();
         let resp = client.get(url).send().await;
         let resp = if let Ok(r) = resp {
             r
@@ -80,7 +80,10 @@ pub async fn legacypkgs() -> Result<String> {
             relver, rev
         );
         println!("{}", url);
-        let resp = reqwest::get(&url).await?;
+
+        let client = build_client();
+
+        let resp = client.get(&url).send().await?;
         if resp.status().is_success() {
             let r = resp.bytes().await?;
             println!("Downloaded");
@@ -96,7 +99,7 @@ pub async fn legacypkgs() -> Result<String> {
                 rev
             );
             println!("{}", url);
-            let resp = reqwest::get(&url).await?;
+            let resp = client.get(&url).send().await?;
             if resp.status().is_success() {
                 let r = resp.bytes().await?;
                 println!("Downloaded");

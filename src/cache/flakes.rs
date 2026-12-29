@@ -1,11 +1,14 @@
-use crate::CACHEDIR;
+use crate::{
+    CACHEDIR,
+    cache::{build_client, decompress, download_bytes, save_to_file},
+};
 use anyhow::{Context, Result};
 use log::debug;
 use sqlx::SqlitePool;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{Read, Write},
+    io::Write,
     path::Path,
     process::Command,
 };
@@ -23,6 +26,9 @@ pub async fn flakespkgs() -> Result<String> {
     if !std::path::Path::new(&*CACHEDIR).exists() {
         std::fs::create_dir_all(&*CACHEDIR)?;
     }
+
+    let path_db = format!("{}/flakespkgs.db", &*CACHEDIR);
+    let path_ver = format!("{}/flakespkgs.ver", &*CACHEDIR);
 
     // we will have internet before install something
     // returns 2x.xx
@@ -43,57 +49,36 @@ pub async fn flakespkgs() -> Result<String> {
         .get("nixosVersion")
         .context("No NixOS version found")?;
 
-    if let Ok(prevver) = fs::read_to_string(format!("{}/flakespkgs.ver", &*CACHEDIR))
+    if let Ok(prevver) = fs::read_to_string(&path_ver)
         && prevver == nixosversion.clone()
-        && Path::new(&format!("{}/flakespkgs.db", &*CACHEDIR)).exists()
+        && Path::new(&path_db).exists()
     {
         debug!("No new version of flakespkgs found");
-        return Ok(format!("{}/flakespkgs.db", &*CACHEDIR));
+        return Ok(path_db);
     }
-    let mut url = format!(
+    let url = format!(
         "https://git.oss.uzinfocom.uz/xinux/database/raw/branch/main/nixos-{}/nixpkgs.db.br",
         ver_string.trim(),
     );
-    // println!("{}", url);
-    let mut resp = reqwest::get(&url).await?;
-    let mut pkgsout: Vec<u8> = Vec::new();
 
-    if resp.status().is_success() {
-        debug!(
-            "response getting {:?} pkgs: {:?}",
-            ver_string.trim(),
-            resp.status()
-        );
-        let r = resp.bytes().await?;
-        // println!("Downloaded");
-        let mut br = brotli::Decompressor::new(r.as_ref(), 4096);
+    let client = build_client();
 
-        br.read_to_end(&mut pkgsout)
-            .context("Failed to decompress brotli data")?;
-        debug!("Decompressed");
+    let response = download_bytes(&client, &url).await;
+
+    let bytes = if let Ok(bytes) = response {
+        bytes
     } else {
-        url = "https://git.oss.uzinfocom.uz/xinux/database/raw/branch/main/nixos-unstable/nixpkgs.db.br".to_string();
-        debug!("{}", url);
-        resp = reqwest::get(url).await?;
-        debug!("response getting latest unstable pkgs: {:?}", resp.status());
-        if resp.status().is_success() {
-            let r = resp.bytes().await?;
-            debug!("Downloaded");
-            let mut br = brotli::Decompressor::new(r.as_ref(), 4096);
-            br.read_to_end(&mut pkgsout)?;
-            debug!("Decompressed");
-        }
-    }
+        let url = "https://git.oss.uzinfocom.uz/xinux/database/raw/branch/main/nixos-unstable/nixpkgs.db.br";
+        download_bytes(&client, url).await?
+    };
 
-    let dbfile = format!("{}/flakespkgs.db", &*CACHEDIR);
-    let mut out = File::create(&dbfile).context("Failed to create database file")?;
-    out.write_all(&pkgsout)
-        .context("Failed to write decompressed database to file")?;
+    let buf = decompress(bytes).await?;
+    save_to_file(&buf, &path_db).await?;
 
     debug!("Writing flakespkgs.ver your nixos system version");
-    File::create(format!("{}/flakespkgs.ver", &*CACHEDIR))?.write_all(nixosversion.as_bytes())?;
+    File::create(path_ver)?.write_all(nixosversion.as_bytes())?;
 
-    Ok(format!("{}/flakespkgs.db", &*CACHEDIR))
+    Ok(path_db)
 }
 
 /// Returns a list of all installed system packages with their attribute and version
